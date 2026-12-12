@@ -8,8 +8,11 @@ An Android keyboard (Android 11+) that puts your Google Password Manager logins 
   keyboard ("inline suggestions"). With Google as the autofill service, your saved logins for the
   current app or site show as chips at the top of this keyboard. Tap one and Google fills the
   username and password itself. The password never passes through this keyboard.
-- **🔑** opens Google Password Manager (or passwords.google.com if that screen can't be opened).
-  Copy a password there, come back, and tap **📋**.
+- **🔑** opens Google Password Manager. Copy a password there, come back, and tap **📋**.
+  Google publishes no way to open it, so the keyboard looks for its screen in Google Play
+  services on your phone. If 🔑 opens the wrong thing, **long-press 🔑** to try the next option
+  (Password Manager screens, then Passwords & accounts settings, then passwords.google.com).
+  Your last choice is remembered.
 - **📋** pastes the clipboard into the field, then clears the clipboard.
 - **🌐** switches back to your normal keyboard.
 

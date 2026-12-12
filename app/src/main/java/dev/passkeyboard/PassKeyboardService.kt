@@ -2,6 +2,7 @@ package dev.passkeyboard
 
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -65,7 +66,11 @@ class PassKeyboardService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        toolbar.addView(toolButton("🔑") { openPasswordManager() })
+        toolbar.addView(
+            toolButton("🔑") { openPasswordManager() }.apply {
+                setOnLongClickListener { nextPasswordManagerTarget(); true }
+            },
+        )
         toolbar.addView(toolButton("📋") { pasteFromClipboard() })
 
         suggestionStrip = LinearLayout(this).apply {
@@ -164,28 +169,68 @@ class PassKeyboardService : InputMethodService() {
 
     // --------------------------------------------------------- toolbar actions
 
-    private fun openPasswordManager() {
-        val gpm = Intent().apply {
-            // Google Password Manager inside Google Play services. This component is not
-            // public API, so it may move; the web page below is the fallback.
-            setClassName(
-                "com.google.android.gms",
-                "com.google.android.gms.credential.manager.PasswordManagerActivity",
-            )
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://passwords.google.com"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    /**
+     * Ways to open Google Password Manager, best first. Google publishes no intent for it, so
+     * this looks for exported Password Manager screens in Google Play services on this phone.
+     * After those come Android's "Passwords, passkeys & accounts" settings and then the web page.
+     */
+    private fun passwordManagerTargets(): List<Pair<String, Intent>> {
+        val targets = mutableListOf<Pair<String, Intent>>()
         try {
-            startActivity(gpm)
-        } catch (e: Exception) {
+            @Suppress("DEPRECATION")
+            val info = packageManager.getPackageInfo(GMS, PackageManager.GET_ACTIVITIES)
+            info.activities.orEmpty()
+                .filter { it.exported && it.enabled }
+                .mapNotNull { a ->
+                    val n = a.name.lowercase()
+                    val score = when {
+                        "passwordmanager" in n -> 0
+                        "credential.manager" in n -> 1
+                        "password" in n && "settings" !in n -> 2
+                        else -> return@mapNotNull null
+                    }
+                    score to a.name
+                }
+                .sortedWith(compareBy({ it.first }, { it.second.length }))
+                .forEach { (_, name) ->
+                    targets += name.substringAfterLast('.') to Intent(Intent.ACTION_MAIN)
+                        .setClassName(GMS, name)
+                }
+        } catch (_: Exception) {
+            // Google Play services not installed or not visible.
+        }
+        // Android 14+: Settings › Passwords, passkeys & accounts. Tap Google there.
+        targets += "Passwords & accounts settings" to Intent("android.settings.CREDENTIAL_PROVIDER")
+        targets += "passwords.google.com" to
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://passwords.google.com"))
+        return targets
+    }
+
+    /** Tap: open the saved choice, falling through to the next one on failure. */
+    private fun openPasswordManager() = launchTarget(prefs.getInt(KEY_TARGET, 0), advance = false)
+
+    /** Long-press: try the next option and remember it. */
+    private fun nextPasswordManagerTarget() =
+        launchTarget(prefs.getInt(KEY_TARGET, 0) + 1, advance = true)
+
+    private fun launchTarget(start: Int, advance: Boolean) {
+        val targets = passwordManagerTargets()
+        for (step in targets.indices) {
+            val i = (start + step) % targets.size
+            val (label, intent) = targets[i]
             try {
-                startActivity(web)
-            } catch (e2: Exception) {
-                toast("Could not open Google Password Manager")
+                startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                prefs.edit().putInt(KEY_TARGET, i).apply()
+                if (advance) toast("🔑 option ${i + 1}/${targets.size}: $label")
+                return
+            } catch (_: Exception) {
+                // Try the next one.
             }
         }
+        toast("Could not open Google Password Manager")
     }
+
+    private val prefs by lazy { getSharedPreferences("pass_keyboard", MODE_PRIVATE) }
 
     private fun pasteFromClipboard() {
         val cm = getSystemService(ClipboardManager::class.java) ?: return
@@ -349,4 +394,9 @@ class PassKeyboardService : InputMethodService() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private companion object {
+        const val GMS = "com.google.android.gms"
+        const val KEY_TARGET = "password_manager_target"
+    }
 }
